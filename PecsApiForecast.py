@@ -13,7 +13,6 @@ HORIZON = pd.Timedelta(days=171)
 FORECAST_CUTOFF = TARGET_DATE - HORIZON
 BACKTEST_YEARS = range(2022, TARGET_DATE.year)
 WEATHER = ("temperature", "humidity")
-MODELS = {"Prophet with weather": WEATHER, "API-only Prophet": ()}
 
 
 def prepare_pecs_daily_data(observations):
@@ -37,7 +36,7 @@ def prepare_pecs_daily_data(observations):
     return daily.assign(ds=pd.to_datetime(daily["ds"])).sort_values("ds", ignore_index=True)
 
 
-def fit_api_prophet(training, regressors, *, uncertainty_samples=0):
+def fit_api_prophet(training, *, uncertainty_samples=0):
     model = Prophet(
         yearly_seasonality=True,
         weekly_seasonality=True,
@@ -45,7 +44,7 @@ def fit_api_prophet(training, regressors, *, uncertainty_samples=0):
         interval_width=0.8,
         uncertainty_samples=uncertainty_samples,
     )
-    for regressor in regressors:
+    for regressor in WEATHER:
         model.add_regressor(
             regressor,
             regressor_predictor={
@@ -55,11 +54,11 @@ def fit_api_prophet(training, regressors, *, uncertainty_samples=0):
                 "uncertainty_samples": uncertainty_samples,
             },
         )
-    return model.fit(training[["ds", "y", *regressors]])
+    return model.fit(training[["ds", "y", *WEATHER]])
 
 
 def backtest_pecs_api(daily):
-    """Score both forecasts on the same observed days at each historical cutoff."""
+    """Refit the weather-assisted API model at each historical cutoff and score its forecast."""
     training_days = daily.dropna(subset=["y", *WEATHER])
     observed_api = daily.dropna(subset=["y"]).set_index("ds")["y"]
     results = []
@@ -74,33 +73,28 @@ def backtest_pecs_api(daily):
             skipped.append(endpoint.date().isoformat())
             continue
 
-        comparison = actual.to_frame()
         # A dates-only prediction frame keeps observed holdout weather out of the forecasts.
         future = pd.DataFrame({"ds": forecast_dates})
-        for name, regressors in MODELS.items():
-            model = fit_api_prophet(training, regressors)
-            forecast = model.predict(future)
-            comparison[name] = forecast.set_index("ds")["yhat"].clip(lower=0)
-        comparison["Endpoint"] = endpoint
-        results.append(comparison.reset_index())
+        model = fit_api_prophet(training)
+        forecast = model.predict(future).set_index("ds")["yhat"].clip(lower=0)
+        fold_scores = actual.to_frame().join(forecast)
+        fold_scores["Endpoint"] = endpoint
+        results.append(fold_scores.reset_index())
 
     scores = pd.concat(results, ignore_index=True) if results else pd.DataFrame()
     return scores, skipped
 
 
 def summarize_backtests(scores):
-    measurements = []
+    errors = scores["yhat"] - scores["y"]
     endpoint = scores["ds"].eq(scores["Endpoint"])
-    for name in MODELS:
-        errors = scores[name] - scores["y"]
-        measurements.append({
-            "Model": name,
-            "Days": len(errors),
-            "MAE": errors.abs().mean(),
-            "RMSE": np.sqrt(errors.pow(2).mean()),
-            "1 June MAE": errors.loc[endpoint].abs().mean(),
-        })
-    return pd.DataFrame(measurements)
+    measurements = {
+        "Days": len(errors),
+        "MAE": errors.abs().mean(),
+        "RMSE": np.sqrt(errors.pow(2).mean()),
+        "1 June MAE": errors.loc[endpoint].abs().mean(),
+    }
+    return pd.DataFrame([measurements])
 
 
 def plot_pecs_api_forecast(observations):
@@ -113,7 +107,7 @@ def plot_pecs_api_forecast(observations):
     print(f"\nPécs API forecast for {TARGET_DATE:%Y-%m-%d} from {FORECAST_CUTOFF:%Y-%m-%d}")
     print(f"Training on {len(training):,} days with API and both weather variables.")
     forecast_dates = pd.date_range(FORECAST_CUTOFF, TARGET_DATE, inclusive="right")
-    model = fit_api_prophet(training, WEATHER, uncertainty_samples=1000)
+    model = fit_api_prophet(training, uncertainty_samples=1000)
     forecast = model.predict(pd.DataFrame({"ds": forecast_dates})).set_index("ds")
     # API's lower bound is zero, including the reported prediction interval.
     forecast = forecast[["yhat", "yhat_lower", "yhat_upper"]].clip(lower=0)
@@ -129,9 +123,9 @@ def plot_pecs_api_forecast(observations):
     if not scores.empty:
         print(f"\n{HORIZON.days}-day ex-ante backtest for Pécs")
         print(summarize_backtests(scores).to_string(index=False, float_format="{:.2f}".format))
-        june_scores = scores.loc[scores["ds"].eq(scores["Endpoint"]), ["ds", "y", *MODELS]]
+        june_scores = scores.loc[scores["ds"].eq(scores["Endpoint"]), ["ds", "y", "yhat"]]
         print("\nForecasts for historical 1 June dates")
-        print(june_scores.rename(columns={"ds": "Date", "y": "Actual"}).to_string(
+        print(june_scores.rename(columns={"ds": "Date", "y": "Actual", "yhat": "Predicted"}).to_string(
             index=False, float_format="{:.2f}".format
         ))
 
