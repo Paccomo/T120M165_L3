@@ -6,7 +6,10 @@ import gradio as gr
 import matplotlib
 from requests import RequestException
 
+from BudapestPm10 import plot_budapest_pm10
 from BudapestWeekdayApi import plot_budapest_weekday_api
+from DominantPollutant2026 import plot_dominant_pollutants
+from HungaryMonthlyApi import plot_hungary_monthly_api
 from JuneApiPeaks import plot_june_api_peaks
 from PecsApiForecast import plot_pecs_api_forecast
 from main import (
@@ -60,6 +63,16 @@ def create_dashboard(observations, *, cached_report=None):
             gr.Markdown(f"Nepavyko atnaujinti WAQI duomenų. Naudojamas vietinis failas **{cached_report}**.")
 
         add_analysis_tab(
+            "API pagal mėnesį",
+            plot_hungary_monthly_api,
+            "Nėra Vengrijos dienos API duomenų.",
+        )
+        add_analysis_tab(
+            "PM10 Budapešte 2026",
+            plot_budapest_pm10,
+            "Nėra 2026 m. Budapešto PM10 duomenų.",
+        )
+        add_analysis_tab(
             "Birželio API maksimumai",
             plot_june_api_peaks,
             "Nėra 2026 m. birželio dienos API duomenų.",
@@ -68,6 +81,11 @@ def create_dashboard(observations, *, cached_report=None):
             "Budapeštas pagal savaitės dieną",
             plot_budapest_weekday_api,
             "Nėra 2026 m. Budapešto dienos API duomenų.",
+        )
+        add_analysis_tab(
+            "Dominuojantis teršalas 2026",
+            plot_dominant_pollutants,
+            "Nėra 2026 m. dienos API duomenų.",
         )
         add_analysis_tab(
             "Pécs API prognozė",
