@@ -16,6 +16,7 @@ from eu_country_codes import COUNTRY_CODES
 from tqdm import tqdm
 
 from AirPollutionIndex import API_POLLUTANTS, plot_api
+from BudapestWeekdayApi import plot_budapest_weekday_api
 from JuneApiPeaks import plot_june_api_peaks
 
 
@@ -246,8 +247,9 @@ def main():
     # plt.show()
 
     # Create analysis plots from the cleaned Hungarian observations.
-    plot_api(data_table_hu)
+    # plot_api(data_table_hu)
     plot_june_api_peaks(data_table_hu)
+    plot_budapest_weekday_api(data_table_hu)
     plt.show()
 
 
