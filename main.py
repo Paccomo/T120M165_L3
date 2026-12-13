@@ -16,11 +16,13 @@ from eu_country_codes import COUNTRY_CODES
 from tqdm import tqdm
 
 from AirPollutionIndex import API_POLLUTANTS, plot_api
+from JuneApiPeaks import plot_june_api_peaks
 
 
 REPORT_URL = "https://aqicn.org/data-platform/covid19/report/39374-7694ec07/"
 OBSERVATION_COLUMNS = ["Date", "Country", "City", "Specie", "Value"]
 EXTREME_AQI_REVIEW_THRESHOLD = 300
+HUNGARIAN_AQI_MAX = 500
 THI_COUNTRY = "HU"
 THI_CITY = "Szeged"
 
@@ -174,7 +176,10 @@ def main():
     if not invalid_aqi.empty:
         print(invalid_aqi.to_string(index=False))
 
-    data_table_hu = hungarian_rows.drop(index=invalid_aqi.index)[OBSERVATION_COLUMNS]
+    above_aqi_limit = valid_aqi & aqi_summary["Value"].gt(HUNGARIAN_AQI_MAX)
+    print(f"\nHungarian AQI values above {HUNGARIAN_AQI_MAX} excluded ({above_aqi_limit.sum()} rows)")
+    excluded_aqi_index = hungarian_aqi.index[~valid_aqi | above_aqi_limit]
+    data_table_hu = hungarian_rows.drop(index=excluded_aqi_index)[OBSERVATION_COLUMNS]
     print(f"\nHungarian observations after AQI screening ({len(data_table_hu)} rows)")
     print(data_table_hu)
 
@@ -242,6 +247,7 @@ def main():
 
     # Create analysis plots from the cleaned Hungarian observations.
     plot_api(data_table_hu)
+    plot_june_api_peaks(data_table_hu)
     plt.show()
 
 
