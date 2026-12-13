@@ -23,8 +23,10 @@ SHORT_MONTHS = ("Sau", "Vas", "Kov", "Bal", "Geg", "Bir", "Lie", "Rgp", "Rgs", "
 CONSOLE_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def summarize_hungary_monthly_api(observations):
-    """Average the cities' daily API for each date, then summarize it by month."""
+def summarize_monthly_api(observations, cities=None):
+    """Average the selected cities' daily API for each date, then summarize it by month."""
+    if cities is not None:
+        observations = observations.loc[observations["City"].isin(cities)]
     city_days = calculate_daily_api(observations).dropna(subset=["API"])
     dates = pd.to_datetime(city_days["Date"])
     country_daily = city_days["API"].groupby(dates).mean().sort_index()
@@ -48,15 +50,24 @@ def summarize_hungary_monthly_api(observations):
     return country_daily, cities_per_day, by_month, year_month
 
 
-def plot_hungary_monthly_api(observations):
-    """Print and plot which calendar months have the highest API in Hungary."""
-    country_daily, cities_per_day, by_month, year_month = summarize_hungary_monthly_api(observations)
+def _area_label(observations, cities):
+    all_cities = observations["City"].dropna().unique()
+    if cities is None or set(all_cities) <= set(cities):
+        return "Vengrijoje", "Hungary"
+    names = ", ".join(sorted(cities))
+    return f"({names})", names
+
+
+def plot_monthly_api(observations, *, cities=None):
+    """Print and plot which calendar months have the highest API in the selected cities."""
+    country_daily, cities_per_day, by_month, year_month = summarize_monthly_api(observations, cities)
+    area, console_area = _area_label(observations, cities)
     if country_daily.empty:
-        print("\nNo daily API observations for Hungary.")
+        print(f"\nNo daily API observations for {console_area}.")
         return None
 
     print(
-        f"\nHungary mean daily API by month, {country_daily.index.min():%Y-%m-%d} - "
+        f"\n{console_area} mean daily API by month, {country_daily.index.min():%Y-%m-%d} - "
         f"{country_daily.index.max():%Y-%m-%d} "
         f"({cities_per_day.min()}-{cities_per_day.max()} cities per day)"
     )
@@ -98,9 +109,13 @@ def plot_hungary_monthly_api(observations):
                 heat_axis.text(column, row, f"{value:.0f}", ha="center", va="center", fontsize=8)
     heat_axis.set_title("Vidurkis pagal metus ir mėnesį", loc="left")
     figure.colorbar(image, ax=heat_axis, label="Vidutinis dienos API")
-    figure.suptitle("Kuriais mėnesiais API Vengrijoje didžiausias?", x=0.01, ha="left", weight="bold")
+    figure.suptitle(f"Kuriais mėnesiais API {area} didžiausias?", x=0.01, ha="left", weight="bold")
     figure.supxlabel(
-        "Šalies dienos API – miestų dienos API vidurkis; miesto API = MAX(PM10, PM2.5, NO2, O3, SO2, CO)",
+        "Dienos API – pasirinktų miestų dienos API vidurkis; miesto API = MAX(PM10, PM2.5, NO2, O3, SO2, CO)",
         fontsize=9,
     )
     return figure
+
+
+def plot_hungary_monthly_api(observations):
+    return plot_monthly_api(observations)

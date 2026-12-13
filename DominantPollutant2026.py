@@ -24,11 +24,13 @@ POLLUTANT_COLORS = {
 MONTHS = ("Sau", "Vas", "Kov", "Bal", "Geg", "Bir", "Lie", "Rgp", "Rgs", "Spa", "Lap", "Gru")
 
 
-def daily_dominant_pollutants(observations):
-    """For each city-day in YEAR, name the pollutant whose sub-index equals the API."""
+def daily_dominant_pollutants(observations, *, year, cities=None):
+    """For each city-day in the year, name the pollutant whose sub-index equals the API."""
     year_rows = observations.loc[
-        observations["Date"].between(f"{YEAR}-01-01", f"{YEAR + 1}-01-01", inclusive="left")
+        observations["Date"].between(f"{year:04d}-01-01", f"{year + 1:04d}-01-01", inclusive="left")
     ]
+    if cities is not None:
+        year_rows = year_rows.loc[year_rows["City"].isin(cities)]
     daily_api = calculate_daily_api(year_rows).dropna(subset=["API"])
     pollutant_values = daily_api[list(API_POLLUTANTS)]
     # On a tie idxmax keeps the first pollutant in API_POLLUTANTS order; ties are counted separately.
@@ -38,8 +40,8 @@ def daily_dominant_pollutants(observations):
     )
 
 
-def summarize_dominant_pollutants(observations):
-    days = daily_dominant_pollutants(observations)
+def summarize_dominant_pollutants(observations, *, year, cities=None):
+    days = daily_dominant_pollutants(observations, year=year, cities=cities)
     counts = pd.crosstab(days["City"], days["Dominant"])
     order = [pollutant for pollutant in API_POLLUTANTS if pollutant in counts.columns]
     order.sort(key=lambda pollutant: counts[pollutant].sum(), reverse=True)
@@ -55,15 +57,15 @@ def summarize_dominant_pollutants(observations):
     return days, counts.loc[summary.index], shares.loc[summary.index], summary
 
 
-def plot_dominant_pollutants(observations):
-    """Print and plot which pollutant most often set the daily API in each city during YEAR."""
-    days, counts, shares, summary = summarize_dominant_pollutants(observations)
+def plot_dominant_pollutants_by_year(observations, *, year, cities=None):
+    """Print and plot which pollutant most often set the daily API in each city during a year."""
+    days, counts, shares, summary = summarize_dominant_pollutants(observations, year=year, cities=cities)
     if days.empty:
-        print(f"\nNo daily API observations in {YEAR}.")
+        print(f"\nNo daily API observations in {year}.")
         return None
 
     dates = pd.to_datetime(days["Date"])
-    print(f"\nDominant API pollutant by city in {YEAR} (% of days, through {dates.max():%Y-%m-%d})")
+    print(f"\nDominant API pollutant by city in {year} (% of days, through {dates.max():%Y-%m-%d})")
     print(summary.to_string())
 
     monthly = pd.crosstab(dates.dt.month, days["Dominant"], normalize="index").mul(100)
@@ -100,7 +102,7 @@ def plot_dominant_pollutants(observations):
         )
         bottom += monthly[pollutant]
     month_axis.set_ylim(0, 100)
-    month_axis.set_ylabel("Dienų dalis, % (visi miestai)")
+    month_axis.set_ylabel("Dienų dalis, % (pasirinkti miestai)")
     month_axis.set_title("Pagal mėnesį", loc="left")
     month_axis.spines[["top", "right"]].set_visible(False)
 
@@ -108,7 +110,7 @@ def plot_dominant_pollutants(observations):
         *city_axis.get_legend_handles_labels(), loc="outside upper right", ncols=len(shares.columns), frameon=False
     )
     figure.suptitle(
-        f"Kuris teršalas {YEAR} m. dažniausiai nulėmė dienos API Vengrijos miestuose?",
+        f"Kuris teršalas {year} m. dažniausiai nulėmė dienos API Vengrijos miestuose?",
         x=0.01, ha="left", weight="bold",
     )
     tied = int(days["Tied"].sum())
@@ -118,3 +120,7 @@ def plot_dominant_pollutants(observations):
         fontsize=9,
     )
     return figure
+
+
+def plot_dominant_pollutants(observations):
+    return plot_dominant_pollutants_by_year(observations, year=YEAR)

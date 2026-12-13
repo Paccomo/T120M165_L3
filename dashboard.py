@@ -4,20 +4,28 @@ from pathlib import Path
 
 import gradio as gr
 import matplotlib
+import pandas as pd
 from requests import RequestException
 
-from BudapestPm10 import plot_budapest_pm10
-from BudapestWeekdayApi import plot_budapest_weekday_api
-from DominantPollutant2026 import plot_dominant_pollutants
-from HungaryMonthlyApi import plot_hungary_monthly_api
-from JuneApiPeaks import plot_june_api_peaks
-from PecsApiForecast import plot_pecs_api_forecast
+from AirPollutionIndex import API_POLLUTANTS
+from BudapestPm10 import POLLUTANT_LABELS, plot_pollutant_year
+from BudapestWeekdayApi import plot_weekday_api
+from DominantPollutant2026 import plot_dominant_pollutants_by_year
+from HungaryMonthlyApi import plot_monthly_api
+from JuneApiPeaks import plot_monthly_api_peaks
+from PecsApiForecast import plot_city_api_forecast
 from main import (
     REPORT_URL,
     download_legacy_data,
     load_and_prepare_data,
     screen_hungarian_observations,
     urlDownload,
+)
+
+
+MONTH_NAMES = (
+    "Sausis", "Vasaris", "Kovas", "Balandis", "Gegužė", "Birželis",
+    "Liepa", "Rugpjūtis", "Rugsėjis", "Spalis", "Lapkritis", "Gruodis",
 )
 
 
@@ -42,19 +50,83 @@ def load_dashboard_data(data_dir):
 
 
 def create_dashboard(observations, *, cached_report=None):
-    def add_analysis_tab(tab_label, draw, empty_message):
-        def render():
-            try:
-                figure = draw(observations)
-            except RuntimeError as error:
-                raise gr.Error(f"Nepavyko sukurti diagramos „{tab_label}“.") from error
-            return figure, empty_message if figure is None else ""
+    city_names = sorted(observations["City"].dropna().unique())
+    api_dates = pd.to_datetime(
+        observations.loc[observations["Specie"].isin(API_POLLUTANTS), "Date"], errors="coerce"
+    ).dropna()
+    years = sorted(api_dates.dt.year.unique().tolist(), reverse=True)
+    latest = api_dates.max()
+    latest_year = latest.year if years else None
+    default_city = next(iter(city_names), None)
+    pollutant_city = "Budapest" if "Budapest" in city_names else default_city
 
-        with gr.Tab(tab_label):
-            plot = gr.Plot(show_label=False, container=False, format="png")
-            message = gr.Markdown()
+    def render_monthly_api(cities):
+        if not cities:
+            return None, "Pasirinkite bent vieną miestą."
+        figure = plot_monthly_api(observations, cities=cities)
+        if figure is None:
+            return None, "Nėra pasirinktų miestų dienos API duomenų."
+        return figure, ""
 
-        dashboard.load(render, outputs=[plot, message], concurrency_id="matplotlib")
+    def render_pollutant_year(city, specie, year):
+        if city is None or specie is None or year is None:
+            return None, "Pasirinkite miestą, teršalą ir metus."
+
+        year = int(year)
+        figure = plot_pollutant_year(observations, city=city, specie=specie, year=year)
+        if figure is None:
+            label = POLLUTANT_LABELS.get(specie, specie)
+            return None, f"Nėra {label} duomenų ({city}, {year} m.)."
+        return figure, ""
+
+    def render_dominant_pollutants(cities, year):
+        if not cities:
+            return None, "Pasirinkite bent vieną miestą."
+        if year is None:
+            return None, "Pasirinkite metus."
+
+        year = int(year)
+        figure = plot_dominant_pollutants_by_year(observations, year=year, cities=cities)
+        if figure is None:
+            return None, f"Nėra pasirinktų miestų dienos API duomenų ({year} m.)."
+        return figure, ""
+
+    def render_monthly_peaks(cities, year, month):
+        if not years:
+            return None, "Nėra dienos API duomenų."
+        if not cities:
+            return None, "Pasirinkite bent vieną miestą."
+        if year is None or month is None:
+            return None, "Pasirinkite metus ir mėnesį."
+
+        year, month = int(year), int(month)
+        figure = plot_monthly_api_peaks(observations, year=year, month=month, cities=cities)
+        if figure is None:
+            return None, f"Nėra pasirinktų miestų dienos API duomenų ({year:04d}-{month:02d})."
+        return figure, ""
+
+    def render_weekday_api(city, year):
+        if not years:
+            return None, "Nėra dienos API duomenų."
+        if city is None or year is None:
+            return None, "Pasirinkite miestą ir metus."
+
+        year = int(year)
+        figure = plot_weekday_api(observations, city=city, year=year)
+        if figure is None:
+            return None, f"Nėra dienos API duomenų ({city}, {year} m.)."
+        return figure, ""
+
+    def render_forecast(city):
+        if city is None:
+            return None, "Pasirinkite miestą."
+        try:
+            figure = plot_city_api_forecast(observations, city=city)
+        except RuntimeError as error:
+            raise gr.Error(f"Nepavyko apskaičiuoti API prognozės ({city}).") from error
+        if figure is None:
+            return None, f"Prognozei nepakanka dienų su API, temperatūros ir drėgmės duomenimis ({city})."
+        return figure, ""
 
     title = "Vengrijos oro taršos indeksas"
     with gr.Blocks(title=title, analytics_enabled=False) as dashboard:
@@ -62,35 +134,121 @@ def create_dashboard(observations, *, cached_report=None):
         if cached_report:
             gr.Markdown(f"Nepavyko atnaujinti WAQI duomenų. Naudojamas vietinis failas **{cached_report}**.")
 
-        add_analysis_tab(
-            "API pagal mėnesį",
-            plot_hungary_monthly_api,
-            "Nėra Vengrijos dienos API duomenų.",
+        with gr.Tab("API pagal mėnesį"):
+            monthly_cities = gr.CheckboxGroup(choices=city_names, value=city_names, label="Miestai")
+            monthly_plot = gr.Plot(show_label=False, container=False, format="png")
+            monthly_message = gr.Markdown()
+
+        gr.on(
+            triggers=[dashboard.load, monthly_cities.input],
+            fn=render_monthly_api,
+            inputs=monthly_cities,
+            outputs=[monthly_plot, monthly_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
         )
-        add_analysis_tab(
-            "PM10 Budapešte 2026",
-            plot_budapest_pm10,
-            "Nėra 2026 m. Budapešto PM10 duomenų.",
+
+        with gr.Tab("Teršalo kitimas per metus"):
+            with gr.Row():
+                pollutant_city_input = gr.Dropdown(
+                    choices=city_names, value=pollutant_city, label="Miestas", multiselect=False
+                )
+                pollutant_input = gr.Dropdown(
+                    choices=[(POLLUTANT_LABELS[code], code) for code in API_POLLUTANTS],
+                    value="pm10",
+                    label="Teršalas",
+                    multiselect=False,
+                )
+                pollutant_year_input = gr.Dropdown(
+                    choices=years, value=latest_year, label="Metai", multiselect=False
+                )
+            pollutant_plot = gr.Plot(show_label=False, container=False, format="png")
+            pollutant_message = gr.Markdown()
+
+        gr.on(
+            triggers=[
+                dashboard.load, pollutant_city_input.input, pollutant_input.input, pollutant_year_input.input,
+            ],
+            fn=render_pollutant_year,
+            inputs=[pollutant_city_input, pollutant_input, pollutant_year_input],
+            outputs=[pollutant_plot, pollutant_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
         )
-        add_analysis_tab(
-            "Birželio API maksimumai",
-            plot_june_api_peaks,
-            "Nėra 2026 m. birželio dienos API duomenų.",
+
+        with gr.Tab("Mėnesio API maksimumai"):
+            cities = gr.CheckboxGroup(choices=city_names, value=city_names, label="Miestai")
+            with gr.Row():
+                year = gr.Dropdown(
+                    choices=years, value=latest_year, label="Metai", multiselect=False
+                )
+                month = gr.Dropdown(
+                    choices=[(name, number) for number, name in enumerate(MONTH_NAMES, start=1)],
+                    value=latest.month if years else None,
+                    label="Mėnuo",
+                    multiselect=False,
+                )
+            peaks_plot = gr.Plot(show_label=False, container=False, format="png")
+            peaks_message = gr.Markdown()
+
+        gr.on(
+            triggers=[dashboard.load, cities.input, year.input, month.input],
+            fn=render_monthly_peaks,
+            inputs=[cities, year, month],
+            outputs=[peaks_plot, peaks_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
         )
-        add_analysis_tab(
-            "Budapeštas pagal savaitės dieną",
-            plot_budapest_weekday_api,
-            "Nėra 2026 m. Budapešto dienos API duomenų.",
+
+        with gr.Tab("API pagal savaitės dieną"):
+            with gr.Row():
+                weekday_city = gr.Dropdown(
+                    choices=city_names, value=default_city, label="Miestas", multiselect=False
+                )
+                weekday_year = gr.Dropdown(
+                    choices=years, value=latest_year, label="Metai", multiselect=False
+                )
+            weekday_plot = gr.Plot(show_label=False, container=False, format="png")
+            weekday_message = gr.Markdown()
+
+        gr.on(
+            triggers=[dashboard.load, weekday_city.input, weekday_year.input],
+            fn=render_weekday_api,
+            inputs=[weekday_city, weekday_year],
+            outputs=[weekday_plot, weekday_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
         )
-        add_analysis_tab(
-            "Dominuojantis teršalas 2026",
-            plot_dominant_pollutants,
-            "Nėra 2026 m. dienos API duomenų.",
+
+        with gr.Tab("Dominuojantis teršalas"):
+            dominant_cities = gr.CheckboxGroup(choices=city_names, value=city_names, label="Miestai")
+            dominant_year = gr.Dropdown(choices=years, value=latest_year, label="Metai", multiselect=False)
+            dominant_plot = gr.Plot(show_label=False, container=False, format="png")
+            dominant_message = gr.Markdown()
+
+        gr.on(
+            triggers=[dashboard.load, dominant_cities.input, dominant_year.input],
+            fn=render_dominant_pollutants,
+            inputs=[dominant_cities, dominant_year],
+            outputs=[dominant_plot, dominant_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
         )
-        add_analysis_tab(
-            "Pécs API prognozė",
-            plot_pecs_api_forecast,
-            "Prognozei nepakanka dienų su API, temperatūros ir drėgmės duomenimis.",
+
+        with gr.Tab("API prognozė"):
+            forecast_city = gr.Dropdown(
+                choices=city_names, value=default_city, label="Miestas", multiselect=False
+            )
+            forecast_plot = gr.Plot(show_label=False, container=False, format="png")
+            forecast_message = gr.Markdown()
+
+        gr.on(
+            triggers=[dashboard.load, forecast_city.input],
+            fn=render_forecast,
+            inputs=forecast_city,
+            outputs=[forecast_plot, forecast_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
         )
 
     return dashboard
