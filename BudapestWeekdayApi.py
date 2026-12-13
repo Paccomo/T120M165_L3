@@ -28,8 +28,9 @@ def plot_budapest_weekday_api(observations):
         return
 
     dates = pd.to_datetime(daily_api["Date"])
-    api_by_weekday = daily_api["API"].groupby(dates.dt.day_of_week)
-    summary = api_by_weekday.agg(MeanAPI="mean", Days="size").reindex(range(len(WEEKDAYS)))
+    weekdays = dates.dt.day_of_week
+    api = daily_api["API"]
+    summary = api.groupby(weekdays).agg(MeanAPI="mean", Days="size").reindex(range(len(WEEKDAYS)))
     summary["Days"] = summary["Days"].fillna(0).astype(int)
     summary = summary.rename_axis("Weekday")
     print(f"\nBudapest daily API by weekday in {YEAR} (through {dates.max():%Y-%m-%d})")
@@ -42,7 +43,7 @@ def plot_budapest_weekday_api(observations):
 
     figure, axis = plt.subplots(figsize=(11, 5.2), layout="constrained")
     boxes = axis.boxplot(
-        [api_by_weekday.get_group(day).to_numpy() for day in means.index],
+        [api.loc[weekdays.eq(day)].to_numpy() for day in means.index],
         positions=means.index.to_numpy(),
         widths=0.5,
         patch_artist=True,
@@ -72,3 +73,4 @@ def plot_budapest_weekday_api(observations):
     axis.spines[["top", "right"]].set_visible(False)
     axis.margins(y=0.12)
     figure.supxlabel(f"Duomenys iki {dates.max():%Y-%m-%d}", fontsize=9)
+    return figure

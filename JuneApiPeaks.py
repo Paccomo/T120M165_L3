@@ -61,3 +61,4 @@ def plot_june_api_peaks(observations):
     axis.tick_params(axis="y", length=0)
     if not missing_cities.empty:
         figure.supxlabel(f"Dienos API neapskaičiuotas miestuose – {', '.join(missing_cities)}", fontsize=9)
+    return figure
