@@ -8,9 +8,9 @@ import pandas as pd
 from requests import RequestException
 
 from AirPollutionIndex import API_POLLUTANTS
-from BudapestWeekdayApi import BUDAPEST_CITY, plot_weekday_api
+from BudapestWeekdayApi import plot_weekday_api
 from JuneApiPeaks import plot_monthly_api_peaks
-from PecsApiForecast import plot_pecs_api_forecast
+from PecsApiForecast import plot_city_api_forecast
 from main import (
     REPORT_URL,
     download_legacy_data,
@@ -54,7 +54,7 @@ def create_dashboard(observations, *, cached_report=None):
     years = sorted(api_dates.dt.year.unique().tolist(), reverse=True)
     latest = api_dates.max()
     latest_year = latest.year if years else None
-    default_weekday_city = BUDAPEST_CITY if BUDAPEST_CITY in city_names else next(iter(city_names), None)
+    default_city = next(iter(city_names), None)
 
     def render_monthly_peaks(cities, year, month):
         if not years:
@@ -82,13 +82,15 @@ def create_dashboard(observations, *, cached_report=None):
             return None, f"Nėra dienos API duomenų ({city}, {year} m.)."
         return figure, ""
 
-    def render_forecast():
+    def render_forecast(city):
+        if city is None:
+            return None, "Pasirinkite miestą."
         try:
-            figure = plot_pecs_api_forecast(observations)
+            figure = plot_city_api_forecast(observations, city=city)
         except RuntimeError as error:
-            raise gr.Error("Nepavyko sukurti diagramos „Pécs API prognozė“.") from error
+            raise gr.Error(f"Nepavyko apskaičiuoti API prognozės ({city}).") from error
         if figure is None:
-            return None, "Prognozei nepakanka dienų su API, temperatūros ir drėgmės duomenimis."
+            return None, f"Prognozei nepakanka dienų su API, temperatūros ir drėgmės duomenimis ({city})."
         return figure, ""
 
     title = "Vengrijos oro taršos indeksas"
@@ -124,7 +126,7 @@ def create_dashboard(observations, *, cached_report=None):
         with gr.Tab("API pagal savaitės dieną"):
             with gr.Row():
                 weekday_city = gr.Dropdown(
-                    choices=city_names, value=default_weekday_city, label="Miestas", multiselect=False
+                    choices=city_names, value=default_city, label="Miestas", multiselect=False
                 )
                 weekday_year = gr.Dropdown(
                     choices=years, value=latest_year, label="Metai", multiselect=False
@@ -141,11 +143,21 @@ def create_dashboard(observations, *, cached_report=None):
             trigger_mode="always_last",
         )
 
-        with gr.Tab("Pécs API prognozė"):
+        with gr.Tab("API prognozė"):
+            forecast_city = gr.Dropdown(
+                choices=city_names, value=default_city, label="Miestas", multiselect=False
+            )
             forecast_plot = gr.Plot(show_label=False, container=False, format="png")
             forecast_message = gr.Markdown()
 
-        dashboard.load(render_forecast, outputs=[forecast_plot, forecast_message], concurrency_id="matplotlib")
+        gr.on(
+            triggers=[dashboard.load, forecast_city.input],
+            fn=render_forecast,
+            inputs=forecast_city,
+            outputs=[forecast_plot, forecast_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
+        )
 
     return dashboard
 

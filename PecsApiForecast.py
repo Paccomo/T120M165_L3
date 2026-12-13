@@ -1,4 +1,4 @@
-"""Forecast daily API for Pécs using Prophet 1.4.0."""
+"""Forecast daily API for a Hungarian city using Prophet 1.4.0."""
 
 import logging
 
@@ -22,6 +22,7 @@ finally:
     _prophet_plot_logger.removeFilter(_keep_prophet_plot_log)
 
 
+PECS_CITY = "Pécs"
 TARGET_DATE = pd.Timestamp("2027-06-01")
 HORIZON = pd.Timedelta(days=171)
 FORECAST_CUTOFF = TARGET_DATE - HORIZON
@@ -29,15 +30,15 @@ BACKTEST_YEARS = range(2022, TARGET_DATE.year)
 WEATHER = ("temperature", "humidity")
 
 
-def prepare_pecs_daily_data(observations):
-    pecs = observations.loc[
+def prepare_city_daily_data(observations, *, city):
+    city_rows = observations.loc[
         observations["Country"].eq("HU")
-        & observations["City"].eq("Pécs")
+        & observations["City"].eq(city)
         & observations["Date"].le(FORECAST_CUTOFF.date().isoformat())
     ]
-    api = calculate_daily_api(pecs)[["Date", "API"]].rename(columns={"Date": "ds", "API": "y"})
+    api = calculate_daily_api(city_rows)[["Date", "API"]].rename(columns={"Date": "ds", "API": "y"})
 
-    weather_rows = pecs.loc[pecs["Specie"].isin(WEATHER)]
+    weather_rows = city_rows.loc[city_rows["Specie"].isin(WEATHER)]
     weather_values = pd.to_numeric(weather_rows["Value"], errors="coerce").replace([np.inf, -np.inf], np.nan)
     weather = (
         weather_rows.assign(Value=weather_values)
@@ -48,6 +49,10 @@ def prepare_pecs_daily_data(observations):
     )
     daily = api.merge(weather, on="ds", how="left", validate="one_to_one")
     return daily.assign(ds=pd.to_datetime(daily["ds"])).sort_values("ds", ignore_index=True)
+
+
+def prepare_pecs_daily_data(observations):
+    return prepare_city_daily_data(observations, city=PECS_CITY)
 
 
 def fit_api_prophet(training, *, uncertainty_samples=0):
@@ -71,7 +76,7 @@ def fit_api_prophet(training, *, uncertainty_samples=0):
     return model.fit(training[["ds", "y", *WEATHER]])
 
 
-def backtest_pecs_api(daily):
+def backtest_api_forecast(daily):
     """Refit the weather-assisted API model at each historical cutoff and score its forecast."""
     training_days = daily.dropna(subset=["y", *WEATHER])
     observed_api = daily.dropna(subset=["y"]).set_index("ds")["y"]
@@ -99,6 +104,9 @@ def backtest_pecs_api(daily):
     return scores, skipped
 
 
+backtest_pecs_api = backtest_api_forecast
+
+
 def summarize_backtests(scores):
     errors = scores["yhat"] - scores["y"]
     endpoint = scores["ds"].eq(scores["Endpoint"])
@@ -111,14 +119,14 @@ def summarize_backtests(scores):
     return pd.DataFrame([measurements])
 
 
-def plot_pecs_api_forecast(observations):
-    daily = prepare_pecs_daily_data(observations)
+def plot_city_api_forecast(observations, *, city):
+    daily = prepare_city_daily_data(observations, city=city)
     training = daily.dropna(subset=["y", *WEATHER])
     if len(training) < 2:
-        print("\nInsufficient Pécs observations with API, temperature, and humidity to fit Prophet.")
+        print(f"\nInsufficient {city} observations with API, temperature, and humidity to fit Prophet.")
         return
 
-    print(f"\nPécs API forecast for {TARGET_DATE:%Y-%m-%d} from {FORECAST_CUTOFF:%Y-%m-%d}")
+    print(f"\n{city} API forecast for {TARGET_DATE:%Y-%m-%d} from {FORECAST_CUTOFF:%Y-%m-%d}")
     print(f"Training on {len(training):,} days with API and both weather variables.")
     forecast_dates = pd.date_range(FORECAST_CUTOFF, TARGET_DATE, inclusive="right")
     model = fit_api_prophet(training, uncertainty_samples=1000)
@@ -131,11 +139,11 @@ def plot_pecs_api_forecast(observations):
         f"{target['yhat_lower']:.1f} to {target['yhat_upper']:.1f})"
     )
 
-    scores, skipped = backtest_pecs_api(daily)
+    scores, skipped = backtest_api_forecast(daily)
     if skipped:
         print("Unscored backtest endpoints:", ", ".join(skipped))
     if not scores.empty:
-        print(f"\n{HORIZON.days}-day ex-ante backtest for Pécs")
+        print(f"\n{HORIZON.days}-day ex-ante backtest for {city}")
         print(summarize_backtests(scores).to_string(index=False, float_format="{:.2f}".format))
         june_scores = scores.loc[scores["ds"].eq(scores["Endpoint"]), ["ds", "y", "yhat"]]
         print("\nForecasts for historical 1 June dates")
@@ -161,9 +169,13 @@ def plot_pecs_api_forecast(observations):
         color="#B44923",
         weight="bold",
     )
-    axis.set(title=f"Pécs API prognozė iki {TARGET_DATE:%Y-%m-%d}", xlabel="Data", ylabel="Dienos API")
+    axis.set(title=f"{city} API prognozė iki {TARGET_DATE:%Y-%m-%d}", xlabel="Data", ylabel="Dienos API")
     axis.set_ylim(bottom=0)
     axis.legend(frameon=False)
     axis.grid(axis="y", alpha=0.25)
     axis.spines[["top", "right"]].set_visible(False)
     return figure
+
+
+def plot_pecs_api_forecast(observations):
+    return plot_city_api_forecast(observations, city=PECS_CITY)
