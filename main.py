@@ -19,6 +19,9 @@ from AirPollutionIndex import API_POLLUTANTS, plot_api
 from BudapestWeekdayApi import plot_budapest_weekday_api
 from JuneApiPeaks import plot_june_api_peaks
 from PecsApiForecast import plot_pecs_api_forecast
+from HungaryMonthlyApi import plot_hungary_monthly_api
+from BudapestPm10 import plot_budapest_pm10
+from DominantPollutant2026 import plot_dominant_pollutants
 
 
 REPORT_URL = "https://aqicn.org/data-platform/covid19/report/39374-7694ec07/"
@@ -270,6 +273,9 @@ def main():
     plot_june_api_peaks(data_table_hu)
     plot_budapest_weekday_api(data_table_hu)
     plot_pecs_api_forecast(data_table_hu)
+    plot_hungary_monthly_api(data_table_hu)
+    plot_budapest_pm10(data_table_hu)
+    plot_dominant_pollutants(data_table_hu)
     plt.show()
 
 

@@ -8,7 +8,10 @@ import pandas as pd
 from requests import RequestException
 
 from AirPollutionIndex import API_POLLUTANTS
+from BudapestPm10 import POLLUTANT_LABELS, plot_pollutant_year
 from BudapestWeekdayApi import plot_weekday_api
+from DominantPollutant2026 import plot_dominant_pollutants_by_year
+from HungaryMonthlyApi import plot_monthly_api
 from JuneApiPeaks import plot_monthly_api_peaks
 from PecsApiForecast import plot_city_api_forecast
 from main import (
@@ -55,6 +58,38 @@ def create_dashboard(observations, *, cached_report=None):
     latest = api_dates.max()
     latest_year = latest.year if years else None
     default_city = next(iter(city_names), None)
+    pollutant_city = "Budapest" if "Budapest" in city_names else default_city
+
+    def render_monthly_api(cities):
+        if not cities:
+            return None, "Pasirinkite bent vieną miestą."
+        figure = plot_monthly_api(observations, cities=cities)
+        if figure is None:
+            return None, "Nėra pasirinktų miestų dienos API duomenų."
+        return figure, ""
+
+    def render_pollutant_year(city, specie, year):
+        if city is None or specie is None or year is None:
+            return None, "Pasirinkite miestą, teršalą ir metus."
+
+        year = int(year)
+        figure = plot_pollutant_year(observations, city=city, specie=specie, year=year)
+        if figure is None:
+            label = POLLUTANT_LABELS.get(specie, specie)
+            return None, f"Nėra {label} duomenų ({city}, {year} m.)."
+        return figure, ""
+
+    def render_dominant_pollutants(cities, year):
+        if not cities:
+            return None, "Pasirinkite bent vieną miestą."
+        if year is None:
+            return None, "Pasirinkite metus."
+
+        year = int(year)
+        figure = plot_dominant_pollutants_by_year(observations, year=year, cities=cities)
+        if figure is None:
+            return None, f"Nėra pasirinktų miestų dienos API duomenų ({year} m.)."
+        return figure, ""
 
     def render_monthly_peaks(cities, year, month):
         if not years:
@@ -99,6 +134,48 @@ def create_dashboard(observations, *, cached_report=None):
         if cached_report:
             gr.Markdown(f"Nepavyko atnaujinti WAQI duomenų. Naudojamas vietinis failas **{cached_report}**.")
 
+        with gr.Tab("API pagal mėnesį"):
+            monthly_cities = gr.CheckboxGroup(choices=city_names, value=city_names, label="Miestai")
+            monthly_plot = gr.Plot(show_label=False, container=False, format="png")
+            monthly_message = gr.Markdown()
+
+        gr.on(
+            triggers=[dashboard.load, monthly_cities.input],
+            fn=render_monthly_api,
+            inputs=monthly_cities,
+            outputs=[monthly_plot, monthly_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
+        )
+
+        with gr.Tab("Teršalo kitimas per metus"):
+            with gr.Row():
+                pollutant_city_input = gr.Dropdown(
+                    choices=city_names, value=pollutant_city, label="Miestas", multiselect=False
+                )
+                pollutant_input = gr.Dropdown(
+                    choices=[(POLLUTANT_LABELS[code], code) for code in API_POLLUTANTS],
+                    value="pm10",
+                    label="Teršalas",
+                    multiselect=False,
+                )
+                pollutant_year_input = gr.Dropdown(
+                    choices=years, value=latest_year, label="Metai", multiselect=False
+                )
+            pollutant_plot = gr.Plot(show_label=False, container=False, format="png")
+            pollutant_message = gr.Markdown()
+
+        gr.on(
+            triggers=[
+                dashboard.load, pollutant_city_input.input, pollutant_input.input, pollutant_year_input.input,
+            ],
+            fn=render_pollutant_year,
+            inputs=[pollutant_city_input, pollutant_input, pollutant_year_input],
+            outputs=[pollutant_plot, pollutant_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
+        )
+
         with gr.Tab("Mėnesio API maksimumai"):
             cities = gr.CheckboxGroup(choices=city_names, value=city_names, label="Miestai")
             with gr.Row():
@@ -139,6 +216,21 @@ def create_dashboard(observations, *, cached_report=None):
             fn=render_weekday_api,
             inputs=[weekday_city, weekday_year],
             outputs=[weekday_plot, weekday_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
+        )
+
+        with gr.Tab("Dominuojantis teršalas"):
+            dominant_cities = gr.CheckboxGroup(choices=city_names, value=city_names, label="Miestai")
+            dominant_year = gr.Dropdown(choices=years, value=latest_year, label="Metai", multiselect=False)
+            dominant_plot = gr.Plot(show_label=False, container=False, format="png")
+            dominant_message = gr.Markdown()
+
+        gr.on(
+            triggers=[dashboard.load, dominant_cities.input, dominant_year.input],
+            fn=render_dominant_pollutants,
+            inputs=[dominant_cities, dominant_year],
+            outputs=[dominant_plot, dominant_message],
             concurrency_id="matplotlib",
             trigger_mode="always_last",
         )
