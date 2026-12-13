@@ -15,10 +15,11 @@ from dask.diagnostics import ProgressBar
 from eu_country_codes import COUNTRY_CODES
 from tqdm import tqdm
 
+from AirPollutionIndex import API_POLLUTANTS, plot_api
+
 
 REPORT_URL = "https://aqicn.org/data-platform/covid19/report/39374-7694ec07/"
 OBSERVATION_COLUMNS = ["Date", "Country", "City", "Specie", "Value"]
-API_POLLUTANTS = ("pm10", "pm25", "no2", "o3", "so2", "co")
 EXTREME_AQI_REVIEW_THRESHOLD = 300
 THI_COUNTRY = "HU"
 THI_CITY = "Szeged"
@@ -238,6 +239,10 @@ def main():
     #     ax=axis, title=f"Daily THI in {location}", ylabel="THI", xlabel="Date", lw=1, grid=True
     # )
     # plt.show()
+
+    # Create analysis plots from the cleaned Hungarian observations.
+    plot_api(data_table_hu)
+    plt.show()
 
 
 if __name__ == "__main__":
