@@ -5,6 +5,9 @@ import logging
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import seaborn as sns
+import seaborn.objects as so
+from matplotlib.patches import Patch
 
 from AirPollutionIndex import calculate_daily_api
 
@@ -27,7 +30,11 @@ TARGET_DATE = pd.Timestamp("2027-06-01")
 HORIZON = pd.Timedelta(days=171)
 FORECAST_CUTOFF = TARGET_DATE - HORIZON
 BACKTEST_YEARS = range(2022, TARGET_DATE.year)
+PLOT_START = pd.Timestamp("2023-12-01")
 WEATHER = ("temperature", "humidity")
+REGRESSOR_COMPONENT = "extra_regressors_additive"
+OBSERVED_COLOR = "#416985"
+FORECAST_COLOR = "#B44923"
 
 
 def prepare_city_daily_data(observations, *, city):
@@ -66,6 +73,7 @@ def fit_api_prophet(training, *, uncertainty_samples=0):
     for regressor in WEATHER:
         model.add_regressor(
             regressor,
+            mode="additive",
             regressor_predictor={
                 "yearly_seasonality": True,
                 "weekly_seasonality": False,
@@ -76,8 +84,8 @@ def fit_api_prophet(training, *, uncertainty_samples=0):
     return model.fit(training[["ds", "y", *WEATHER]])
 
 
-def backtest_api_forecast(daily):
-    """Refit the weather-assisted API model at each historical cutoff and score its forecast."""
+def backtest_api_forecast(daily, *, include_unobserved=False):
+    """Return historical forecasts, optionally including days without a matching observation."""
     training_days = daily.dropna(subset=["y", *WEATHER])
     observed_api = daily.dropna(subset=["y"]).set_index("ds")["y"]
     results = []
@@ -96,12 +104,12 @@ def backtest_api_forecast(daily):
         future = pd.DataFrame({"ds": forecast_dates})
         model = fit_api_prophet(training)
         forecast = model.predict(future).set_index("ds")["yhat"].clip(lower=0)
-        fold_scores = actual.to_frame().join(forecast)
-        fold_scores["Endpoint"] = endpoint
-        results.append(fold_scores.reset_index())
+        fold = actual.to_frame().join(forecast, how="right" if include_unobserved else "left")
+        fold["Endpoint"] = endpoint
+        results.append(fold.reset_index())
 
-    scores = pd.concat(results, ignore_index=True) if results else pd.DataFrame()
-    return scores, skipped
+    forecasts = pd.concat(results, ignore_index=True) if results else pd.DataFrame()
+    return forecasts, skipped
 
 
 backtest_pecs_api = backtest_api_forecast
@@ -119,7 +127,43 @@ def summarize_backtests(scores):
     return pd.DataFrame([measurements])
 
 
-def plot_city_api_forecast(observations, *, city):
+def _plot_extra_regressors(model, training, future_effect, *, city, date_limits):
+    figure, axis = plt.subplots(figsize=(14, 3.8), layout="constrained")
+    history_weather = training.loc[training["ds"].ge(PLOT_START), ["ds", *WEATHER]]
+    if not history_weather.empty:
+        # The future interval has already been calculated. Only compute the historical point estimates.
+        model.uncertainty_samples = 0
+        history_effect = model.predict(history_weather).set_index("ds")[REGRESSOR_COMPONENT].asfreq("D")
+        sns.lineplot(
+            x=history_effect.index, y=history_effect, units=history_effect.isna().cumsum(),
+            estimator=None, errorbar=None, color=OBSERVED_COLOR, linewidth=1,
+            label="Pagal stebėtus orų duomenis", ax=axis,
+        )
+    sns.lineplot(
+        x=future_effect.index, y=future_effect, estimator=None, errorbar=None,
+        color=FORECAST_COLOR, label="Pagal prognozuotus orų duomenis", ax=axis,
+    )
+    axis.axhline(0, color="#647887", linewidth=1)
+    axis.axvline(FORECAST_CUTOFF, color="#647887", linestyle="--", linewidth=1)
+    axis.set(
+        title=f"{city} · Papildomų regresorių indėlis (extra regressors additive)",
+        xlabel="Data",
+        ylabel="Indėlis į prognozę",
+        xlim=date_limits,
+    )
+    # Gaps in the observed weather can yield multiple line segments with the same label.
+    handles, labels = axis.get_legend_handles_labels()
+    axis.legend(
+        handles=list(dict(zip(labels, handles)).values()),
+        loc="upper center", bbox_to_anchor=(0.5, -0.18), ncols=2, frameon=False,
+    )
+    axis.grid(axis="y", alpha=0.25)
+    sns.despine(ax=axis)
+    return figure
+
+
+def plot_city_api_forecast(observations, *, city, include_dashboard_outputs=False):
+    """Return the forecast figure, with the regressor figure and scores for the dashboard."""
     daily = prepare_city_daily_data(observations, city=city)
     training = daily.dropna(subset=["y", *WEATHER])
     if len(training) < 2:
@@ -130,50 +174,83 @@ def plot_city_api_forecast(observations, *, city):
     print(f"Training on {len(training):,} days with API and both weather variables.")
     forecast_dates = pd.date_range(FORECAST_CUTOFF, TARGET_DATE, inclusive="right")
     model = fit_api_prophet(training, uncertainty_samples=1000)
-    forecast = model.predict(pd.DataFrame({"ds": forecast_dates})).set_index("ds")
+    prediction = model.predict(pd.DataFrame({"ds": forecast_dates})).set_index("ds")
     # API's lower bound is zero, including the reported prediction interval.
-    forecast = forecast[["yhat", "yhat_lower", "yhat_upper"]].clip(lower=0)
+    forecast = prediction[["yhat", "yhat_lower", "yhat_upper"]].clip(lower=0)
     target = forecast.loc[TARGET_DATE]
     print(
         f"Predicted API: {target['yhat']:.1f} (80% prediction interval "
         f"{target['yhat_lower']:.1f} to {target['yhat_upper']:.1f})"
     )
 
-    scores, skipped = backtest_api_forecast(daily)
+    backtests, skipped = backtest_api_forecast(daily, include_unobserved=True)
+    summary = None
     if skipped:
         print("Unscored backtest endpoints:", ", ".join(skipped))
-    if not scores.empty:
+    if not backtests.empty:
+        scores = backtests.dropna(subset=["y"])
+        summary = summarize_backtests(scores)
         print(f"\n{HORIZON.days}-day ex-ante backtest for {city}")
-        print(summarize_backtests(scores).to_string(index=False, float_format="{:.2f}".format))
+        print(summary.to_string(index=False, float_format="{:.2f}".format))
         june_scores = scores.loc[scores["ds"].eq(scores["Endpoint"]), ["ds", "y", "yhat"]]
         print("\nForecasts for historical 1 June dates")
         print(june_scores.rename(columns={"ds": "Date", "y": "Actual", "yhat": "Predicted"}).to_string(
             index=False, float_format="{:.2f}".format
         ))
+        backtests = backtests.loc[backtests["ds"].ge(PLOT_START)]
 
-    history = daily.set_index("ds")["y"].asfreq("D").loc[FORECAST_CUTOFF - pd.Timedelta(days=365):]
-    figure, axis = plt.subplots(figsize=(11, 5), layout="constrained")
-    axis.plot(history.index, history, color="#416985", linewidth=1, label="Stebėtas API")
-    axis.plot(forecast.index, forecast["yhat"], color="#B44923", label="Prognozuotas API")
-    axis.fill_between(
-        forecast.index, forecast["yhat_lower"], forecast["yhat_upper"],
-        color="#B44923", alpha=0.16, label="80 % prognozės intervalas",
+    history = daily.set_index("ds")["y"].asfreq("D").loc[PLOT_START:]
+
+    interval_alpha = 0.16
+    figure, axis = plt.subplots(figsize=(14, 5.5), layout="constrained")
+    (
+        so.Plot(forecast.reset_index(), x="ds", ymin="yhat_lower", ymax="yhat_upper")
+        .add(so.Band(color=FORECAST_COLOR, alpha=interval_alpha))
+        .on(axis)
+        .plot()
+    )
+    # Preserve missing days as gaps when Seaborn drops missing values.
+    sns.lineplot(
+        x=history.index, y=history, units=history.isna().cumsum(),
+        estimator=None, errorbar=None, color=OBSERVED_COLOR, linewidth=1, label="Stebėtas API", ax=axis,
+    )
+    if not backtests.empty:
+        sns.lineplot(
+            data=backtests, x="ds", y="yhat", units="Endpoint",
+            estimator=None, errorbar=None, color="#B91C1C", linewidth=1.5, linestyle="--",
+            label="Istorinė prognozė", ax=axis,
+        )
+    sns.lineplot(
+        x=forecast.index, y=forecast["yhat"], estimator=None, errorbar=None,
+        color=FORECAST_COLOR, label="Ateities API prognozė", ax=axis,
     )
     axis.axvline(FORECAST_CUTOFF, color="#647887", linestyle="--", linewidth=1)
-    axis.scatter(TARGET_DATE, target["yhat"], color="#B44923", zorder=3)
+    sns.scatterplot(x=[TARGET_DATE], y=[target["yhat"]], color=FORECAST_COLOR, s=36, edgecolor="none", zorder=3, ax=axis)
     axis.annotate(
         f"{target['yhat']:.1f}".replace(".", ","),
         (TARGET_DATE, target["yhat"]),
         xytext=(8, 8),
         textcoords="offset points",
-        color="#B44923",
+        color=FORECAST_COLOR,
         weight="bold",
     )
     axis.set(title=f"{city} API prognozė iki {TARGET_DATE:%Y-%m-%d}", xlabel="Data", ylabel="Dienos API")
+    axis.set_xlim(left=PLOT_START)
     axis.set_ylim(bottom=0)
-    axis.legend(frameon=False)
+    handles, labels = axis.get_legend_handles_labels()
+    series_handles = dict(zip(labels, handles))
+    interval_handle = Patch(facecolor=FORECAST_COLOR, alpha=interval_alpha, label="80 % ateities prognozės intervalas")
+    axis.legend(
+        handles=[*series_handles.values(), interval_handle],
+        loc="upper center", bbox_to_anchor=(0.5, -0.16), ncols=2, frameon=False,
+    )
     axis.grid(axis="y", alpha=0.25)
-    axis.spines[["top", "right"]].set_visible(False)
+    sns.despine(ax=axis)
+    if include_dashboard_outputs:
+        regressor_figure = _plot_extra_regressors(
+            model, training, prediction[REGRESSOR_COMPONENT], city=city, date_limits=axis.get_xlim()
+        )
+        return figure, regressor_figure, summary
     return figure
 
 

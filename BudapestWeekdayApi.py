@@ -1,5 +1,7 @@
 import matplotlib.pyplot as plt
 import pandas as pd
+import seaborn as sns
+from matplotlib.lines import Line2D
 
 from AirPollutionIndex import calculate_daily_api
 
@@ -40,21 +42,34 @@ def plot_weekday_api(observations, *, city, year):
 
     means = summary["MeanAPI"].dropna()
     highest = means.eq(means.max())
-    mean_colors = highest.map({True: "#B44923", False: "#235C76"})
+    mean_palette = {True: "#B44923", False: "#235C76"}
+    median_color = "#354859"
 
     figure, axis = plt.subplots(figsize=(11, 5.2), layout="constrained")
-    boxes = axis.boxplot(
-        [api.loc[weekdays.eq(day)].to_numpy() for day in means.index],
-        positions=means.index.to_numpy(),
-        widths=0.5,
-        patch_artist=True,
-        manage_ticks=False,
-        boxprops={"facecolor": "#DAE6EE", "edgecolor": "#416985"},
-        medianprops={"color": "#354859", "linewidth": 1.6},
+    sns.boxplot(
+        x=weekdays,
+        y=api,
+        order=range(len(WEEKDAYS)),
+        width=0.5,
+        color="#DAE6EE",
+        saturation=1,
+        linecolor="#416985",
+        linewidth=1,
+        medianprops={"color": median_color, "linewidth": 1.6},
         flierprops={"marker": "o", "markersize": 4, "markeredgecolor": "#647887"},
+        ax=axis,
     )
-    mean_points = axis.scatter(
-        means.index, means, c=mean_colors, marker="D", s=48, edgecolors="white", zorder=3
+    sns.scatterplot(
+        x=means.index,
+        y=means,
+        hue=highest,
+        palette=mean_palette,
+        marker="D",
+        s=48,
+        edgecolor="white",
+        zorder=3,
+        legend=False,
+        ax=axis,
     )
 
     formatted_means = summary["MeanAPI"].map(
@@ -64,16 +79,24 @@ def plot_weekday_api(observations, *, city, year):
     axis.set_xticks(range(len(WEEKDAYS)), tick_labels)
     ticks = axis.get_xticklabels()
     for day in means.index[highest]:
-        ticks[day].set(color=mean_colors.loc[day], fontweight="bold")
+        ticks[day].set(color=mean_palette[True], fontweight="bold")
     axis.set_xlim(-0.5, len(WEEKDAYS) - 0.5)
+    axis.set_xlabel("")
     axis.set_ylabel("Dienos API")
     axis.set_title(f"Vidutinis dienos API pagal savaitės dieną ({city}, {year} m.)", loc="left", weight="bold")
-    axis.legend([mean_points, boxes["medians"][0]], ["Vidurkis", "Mediana"], loc="upper right", frameon=False)
+    axis.legend(
+        handles=[
+            Line2D([], [], color=mean_palette[False], marker="D", markeredgecolor="white",
+                   linestyle="none", markersize=7, label="Vidurkis"),
+            Line2D([], [], color=median_color, linewidth=1.6, label="Mediana"),
+        ],
+        loc="upper right",
+        frameon=False,
+    )
     axis.set_axisbelow(True)
     axis.grid(axis="y", alpha=0.25)
-    axis.spines[["top", "right"]].set_visible(False)
+    sns.despine(ax=axis)
     axis.margins(y=0.12)
-    figure.supxlabel(f"Duomenys iki {dates.max():%Y-%m-%d}", fontsize=9)
     return figure
 
 

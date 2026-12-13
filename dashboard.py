@@ -27,6 +27,7 @@ MONTH_NAMES = (
     "Sausis", "Vasaris", "Kovas", "Balandis", "Gegužė", "Birželis",
     "Liepa", "Rugpjūtis", "Rugsėjis", "Spalis", "Lapkritis", "Gruodis",
 )
+BACKTEST_ERROR_COLUMNS = ["MAE", "RMSE"]
 
 
 def load_dashboard_data(data_dir):
@@ -119,14 +120,18 @@ def create_dashboard(observations, *, cached_report=None):
 
     def render_forecast(city):
         if city is None:
-            return None, "Pasirinkite miestą."
+            return None, None, None, "Pasirinkite miestą."
         try:
-            figure = plot_city_api_forecast(observations, city=city)
+            result = plot_city_api_forecast(observations, city=city, include_dashboard_outputs=True)
         except RuntimeError as error:
             raise gr.Error(f"Nepavyko apskaičiuoti API prognozės ({city}).") from error
-        if figure is None:
-            return None, f"Prognozei nepakanka dienų su API, temperatūros ir drėgmės duomenimis ({city})."
-        return figure, ""
+        if result is None:
+            return None, None, None, f"Prognozei nepakanka dienų su API, temperatūros ir drėgmės duomenimis ({city})."
+        forecast, regressors, summary = result
+        if summary is None:
+            return forecast, regressors, None, "Istorinių prognozių paklaidoms apskaičiuoti nepakanka stebėjimų."
+        table = summary[BACKTEST_ERROR_COLUMNS].round(2)
+        return forecast, regressors, table.astype(object).where(table.notna(), None), ""
 
     title = "Vengrijos oro taršos indeksas"
     with gr.Blocks(title=title, analytics_enabled=False) as dashboard:
@@ -240,13 +245,20 @@ def create_dashboard(observations, *, cached_report=None):
                 choices=city_names, value=default_city, label="Miestas", multiselect=False
             )
             forecast_plot = gr.Plot(show_label=False, container=False, format="png")
+            regressor_plot = gr.Plot(show_label=False, container=False, format="png")
             forecast_message = gr.Markdown()
+            forecast_errors = gr.Dataframe(
+                headers=BACKTEST_ERROR_COLUMNS,
+                datatype="number",
+                label="Istorinių prognozių paklaidos",
+                interactive=False,
+            )
 
         gr.on(
             triggers=[dashboard.load, forecast_city.input],
             fn=render_forecast,
             inputs=forecast_city,
-            outputs=[forecast_plot, forecast_message],
+            outputs=[forecast_plot, regressor_plot, forecast_errors, forecast_message],
             concurrency_id="matplotlib",
             trigger_mode="always_last",
         )
@@ -258,7 +270,7 @@ def main():
     matplotlib.use("Agg")
     data_dir = Path(__file__).resolve().parent / "data"
     observations, cached_report = load_dashboard_data(data_dir)
-    create_dashboard(observations, cached_report=cached_report).launch(share=False)
+    create_dashboard(observations, cached_report=cached_report).launch(share=True)
 
 
 if __name__ == "__main__":

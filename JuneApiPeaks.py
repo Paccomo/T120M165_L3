@@ -2,6 +2,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 
 import matplotlib.pyplot as plt
+import seaborn as sns
 
 from AirPollutionIndex import API_POLLUTANTS, calculate_daily_api
 
@@ -53,23 +54,35 @@ def plot_monthly_api_peaks(observations, *, year, month, cities=None):
 
     highest_api = ranked["PeakAPI"].max()
     colors = ranked["PeakAPI"].eq(highest_api).map({True: "#B44923", False: "#416985"})
-    month_days = monthrange(year, month)[1]
-    labels = [
-        f"{row.PeakAPI:g}  ·  {row.PeakDate}  ·  {row.PeakPollutants}/{len(API_POLLUTANTS)} teršalų"
-        f"  ·  {row.ObservedDays}/{month_days} d."
-        for row in ranked.itertuples(index=False)
-    ]
+    city_order = ranked["City"].tolist()
 
     figure, axis = plt.subplots(figsize=(11, 0.53 * len(ranked) + 1.8), layout="constrained")
-    bars = axis.barh(ranked["City"], ranked["PeakAPI"], color=colors, height=0.65)
-    axis.invert_yaxis()
-    axis.bar_label(bars, labels=labels, padding=6)
+    sns.barplot(
+        data=ranked,
+        x="PeakAPI",
+        y="City",
+        order=city_order,
+        hue="City",
+        hue_order=city_order,
+        palette=dict(zip(city_order, colors)),
+        dodge=False,
+        width=0.65,
+        saturation=1,
+        errorbar=None,
+        legend=False,
+        ax=axis,
+    )
+    for position, row in enumerate(ranked.itertuples(index=False)):
+        label = f"{row.PeakAPI:g}  ·  {row.PeakDate}"
+        axis.annotate(label, (row.PeakAPI, position), xytext=(6, 0), textcoords="offset points", va="center")
+
     axis.set_title(f"Didžiausias dienos API Vengrijos miestuose ({period})", loc="left", weight="bold")
     axis.set_xlabel("Didžiausias dienos API")
+    axis.set_ylabel("")
     axis.set_xlim(0, max(highest_api, 1) * 1.42)
     axis.set_axisbelow(True)
     axis.grid(axis="x", alpha=0.25)
-    axis.spines[["top", "right", "left"]].set_visible(False)
+    sns.despine(ax=axis, left=True)
     axis.tick_params(axis="y", length=0)
     if not missing_cities.empty:
         figure.supxlabel(f"Dienos API neapskaičiuotas miestuose – {', '.join(missing_cities)}", fontsize=9)
