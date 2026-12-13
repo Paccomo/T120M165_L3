@@ -4,10 +4,12 @@ from pathlib import Path
 
 import gradio as gr
 import matplotlib
+import pandas as pd
 from requests import RequestException
 
+from AirPollutionIndex import API_POLLUTANTS
 from BudapestWeekdayApi import plot_budapest_weekday_api
-from JuneApiPeaks import plot_june_api_peaks
+from JuneApiPeaks import plot_monthly_api_peaks
 from PecsApiForecast import plot_pecs_api_forecast
 from main import (
     REPORT_URL,
@@ -15,6 +17,12 @@ from main import (
     load_and_prepare_data,
     screen_hungarian_observations,
     urlDownload,
+)
+
+
+MONTH_NAMES = (
+    "Sausis", "Vasaris", "Kovas", "Balandis", "Gegužė", "Birželis",
+    "Liepa", "Rugpjūtis", "Rugsėjis", "Spalis", "Lapkritis", "Gruodis",
 )
 
 
@@ -39,6 +47,27 @@ def load_dashboard_data(data_dir):
 
 
 def create_dashboard(observations, *, cached_report=None):
+    city_names = sorted(observations["City"].dropna().unique())
+    api_dates = pd.to_datetime(
+        observations.loc[observations["Specie"].isin(API_POLLUTANTS), "Date"], errors="coerce"
+    ).dropna()
+    years = sorted(api_dates.dt.year.unique().tolist(), reverse=True)
+    latest = api_dates.max()
+
+    def render_monthly_peaks(cities, year, month):
+        if not years:
+            return None, "Nėra dienos API duomenų."
+        if not cities:
+            return None, "Pasirinkite bent vieną miestą."
+        if year is None or month is None:
+            return None, "Pasirinkite metus ir mėnesį."
+
+        year, month = int(year), int(month)
+        figure = plot_monthly_api_peaks(observations, year=year, month=month, cities=cities)
+        if figure is None:
+            return None, f"Nėra pasirinktų miestų dienos API duomenų ({year:04d}-{month:02d})."
+        return figure, ""
+
     def add_analysis_tab(tab_label, draw, empty_message):
         def render():
             try:
@@ -59,10 +88,28 @@ def create_dashboard(observations, *, cached_report=None):
         if cached_report:
             gr.Markdown(f"Nepavyko atnaujinti WAQI duomenų. Naudojamas vietinis failas **{cached_report}**.")
 
-        add_analysis_tab(
-            "Birželio API maksimumai",
-            plot_june_api_peaks,
-            "Nėra 2026 m. birželio dienos API duomenų.",
+        with gr.Tab("Mėnesio API maksimumai"):
+            cities = gr.CheckboxGroup(choices=city_names, value=city_names, label="Miestai")
+            with gr.Row():
+                year = gr.Dropdown(
+                    choices=years, value=latest.year if years else None, label="Metai", multiselect=False
+                )
+                month = gr.Dropdown(
+                    choices=[(name, number) for number, name in enumerate(MONTH_NAMES, start=1)],
+                    value=latest.month if years else None,
+                    label="Mėnuo",
+                    multiselect=False,
+                )
+            peaks_plot = gr.Plot(show_label=False, container=False, format="png")
+            peaks_message = gr.Markdown()
+
+        gr.on(
+            triggers=[dashboard.load, cities.input, year.input, month.input],
+            fn=render_monthly_peaks,
+            inputs=[cities, year, month],
+            outputs=[peaks_plot, peaks_message],
+            concurrency_id="matplotlib",
+            trigger_mode="always_last",
         )
         add_analysis_tab(
             "Budapeštas pagal savaitės dieną",
