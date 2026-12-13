@@ -85,14 +85,24 @@ def urlDownload(urlLink, showProgress=False, *, check_generation=False, director
     return str(destination)
 
 
-def download_legacy_data(urls=None, *, directory="."):
-    """Download quarterly CSVs in parallel and return paths in URL order."""
+def download_legacy_data(urls=None, *, directory=".", prefer_cached=False):
+    """Fetch quarterly CSVs in URL order, optionally reusing cached default archives."""
     if urls is None:
-        urls = [
-            f"{REPORT_URL}{year}Q{quarter}"
+        periods = [
+            f"{year}Q{quarter}"
             for year in range(2019, 2026)
             for quarter in range(1, 5)
         ]
+        if prefer_cached:
+            paths = [Path(directory) / f"waqi-covid19-airqualitydata-{period}.csv" for period in periods]
+            downloads = [
+                str(path)
+                if path.is_file()
+                else delayed(urlDownload)(f"{REPORT_URL}{period}", directory=directory)
+                for period, path in zip(periods, paths)
+            ]
+            return compute(*downloads, scheduler="threads")
+        urls = [f"{REPORT_URL}{period}" for period in periods]
 
     downloads = [delayed(urlDownload)(url, directory=directory) for url in urls]
     return compute(*downloads, scheduler="threads")
@@ -116,6 +126,41 @@ def load_and_prepare_data(quarterly_files, recent_file):
     data = pd.concat([*quarterly_tables, recent_table], ignore_index=True)
     data = data.sort_values(["Country", "City", "Date"])
     return data.drop_duplicates(subset=OBSERVATION_COLUMNS, ignore_index=True)
+
+
+def screen_hungarian_observations(observations, *, report=False):
+    """Keep Hungarian observations after validating their daily pollutant summaries."""
+    hungarian_rows = observations.loc[observations["Country"].eq("HU")]
+    hungarian_aqi = hungarian_rows.loc[hungarian_rows["Specie"].isin(API_POLLUTANTS)]
+    aqi_summary = hungarian_aqi[["count", "min", "Value", "max"]].apply(
+        pd.to_numeric, errors="coerce"
+    )
+    sample_count = aqi_summary["count"]
+    daily_min = aqi_summary["min"]
+    daily_max = aqi_summary["max"]
+    has_finite_summary = np.isfinite(aqi_summary.to_numpy(dtype=float, na_value=np.nan)).all(axis=1)
+    valid_aqi = (
+        has_finite_summary
+        & sample_count.gt(0)
+        & sample_count.mod(1).eq(0)
+        & daily_min.ge(0)
+        & aqi_summary["Value"].between(daily_min, daily_max)
+        & (sample_count.ne(1) | daily_min.eq(daily_max))
+    ).fillna(False)
+    above_aqi_limit = valid_aqi & aqi_summary["Value"].gt(HUNGARIAN_AQI_MAX)
+    excluded_aqi_index = hungarian_aqi.index[~valid_aqi | above_aqi_limit]
+    cleaned = hungarian_rows.drop(index=excluded_aqi_index)[OBSERVATION_COLUMNS]
+
+    if report:
+        invalid_aqi = hungarian_aqi.loc[~valid_aqi]
+        print(f"\nInvalid Hungarian pollutant summaries excluded ({len(invalid_aqi)} rows)")
+        if not invalid_aqi.empty:
+            print(invalid_aqi.to_string(index=False))
+        print(f"\nHungarian AQI values above {HUNGARIAN_AQI_MAX} excluded ({above_aqi_limit.sum()} rows)")
+        print(f"\nHungarian observations after AQI screening ({len(cleaned)} rows)")
+        print(cleaned)
+
+    return cleaned
 
 
 def main():
@@ -156,34 +201,7 @@ def main():
     if not flagged_aqi.empty:
         print(flagged_aqi.to_string(index=False))
 
-    hungarian_rows = data_table_eu.loc[data_table_eu["Country"].eq("HU")]
-    hungarian_aqi = hungarian_rows.loc[hungarian_rows["Specie"].isin(API_POLLUTANTS)]
-    aqi_summary = hungarian_aqi[["count", "min", "Value", "max"]].apply(
-        pd.to_numeric, errors="coerce"
-    )
-    sample_count = aqi_summary["count"]
-    daily_min = aqi_summary["min"]
-    daily_max = aqi_summary["max"]
-    has_finite_summary = np.isfinite(aqi_summary.to_numpy(dtype=float, na_value=np.nan)).all(axis=1)
-    valid_aqi = (
-        has_finite_summary
-        & sample_count.gt(0)
-        & sample_count.mod(1).eq(0)
-        & daily_min.ge(0)
-        & aqi_summary["Value"].between(daily_min, daily_max)
-        & (sample_count.ne(1) | daily_min.eq(daily_max))
-    ).fillna(False)
-    invalid_aqi = hungarian_aqi.loc[~valid_aqi]
-    print(f"\nInvalid Hungarian pollutant summaries excluded ({len(invalid_aqi)} rows)")
-    if not invalid_aqi.empty:
-        print(invalid_aqi.to_string(index=False))
-
-    above_aqi_limit = valid_aqi & aqi_summary["Value"].gt(HUNGARIAN_AQI_MAX)
-    print(f"\nHungarian AQI values above {HUNGARIAN_AQI_MAX} excluded ({above_aqi_limit.sum()} rows)")
-    excluded_aqi_index = hungarian_aqi.index[~valid_aqi | above_aqi_limit]
-    data_table_hu = hungarian_rows.drop(index=excluded_aqi_index)[OBSERVATION_COLUMNS]
-    print(f"\nHungarian observations after AQI screening ({len(data_table_hu)} rows)")
-    print(data_table_hu)
+    data_table_hu = screen_hungarian_observations(data_table_eu, report=True)
 
     # selected_vars = ["temperature", "humidity"]
     # selected_data = data_table_eu.loc[data_table_eu["Specie"].isin(selected_vars)].copy()

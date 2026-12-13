@@ -1,11 +1,25 @@
 """Forecast daily API for Pécs using Prophet 1.4.0."""
 
+import logging
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from prophet import Prophet
 
 from AirPollutionIndex import calculate_daily_api
+
+
+def _keep_prophet_plot_log(record):
+    return record.getMessage() != "Importing plotly failed. Interactive plots will not work."
+
+
+# The dashboard renders Matplotlib figures, so Prophet's optional Plotly notice is irrelevant.
+_prophet_plot_logger = logging.getLogger("prophet.plot")
+_prophet_plot_logger.addFilter(_keep_prophet_plot_log)
+try:
+    from prophet import Prophet
+finally:
+    _prophet_plot_logger.removeFilter(_keep_prophet_plot_log)
 
 
 TARGET_DATE = pd.Timestamp("2027-06-01")
@@ -130,7 +144,7 @@ def plot_pecs_api_forecast(observations):
         ))
 
     history = daily.set_index("ds")["y"].asfreq("D").loc[FORECAST_CUTOFF - pd.Timedelta(days=365):]
-    _, axis = plt.subplots(figsize=(11, 5), layout="constrained")
+    figure, axis = plt.subplots(figsize=(11, 5), layout="constrained")
     axis.plot(history.index, history, color="#416985", linewidth=1, label="Stebėtas API")
     axis.plot(forecast.index, forecast["yhat"], color="#B44923", label="Prognozuotas API")
     axis.fill_between(
@@ -152,3 +166,4 @@ def plot_pecs_api_forecast(observations):
     axis.legend(frameon=False)
     axis.grid(axis="y", alpha=0.25)
     axis.spines[["top", "right"]].set_visible(False)
+    return figure
